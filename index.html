@@ -811,6 +811,7 @@ let colunasVisiveis = {
     procedimento_contratacao_especializacao: false,
     data_licitacao: true,
     objeto_processo: true,
+    cnpj_cpf_fornecedor_formatado: true,
     nome_empresarial_nome_fornecedor: true,
     edital: true,
     item_material_servico: true,
@@ -822,7 +823,7 @@ const ordemColunas = [
     'numero_processo_formatado','edital','numero_processo_original_formatado','numero_contrato','nome_orgao_entidade_compra',
     'procedimento_contratacao_detalhamento_1','procedimento_contratacao_grupo','procedimento_contratacao_especializacao',
     'data_licitacao','objeto_processo',
-    'nome_empresarial_nome_fornecedor','situacao_processo','item_material_servico','situacao_compra_item_processo',
+    'cnpj_cpf_fornecedor_formatado','nome_empresarial_nome_fornecedor','situacao_processo','item_material_servico','situacao_compra_item_processo',
     'valor_estimado','valor_total_homologado','acoes'
 ];
 const colunasFixas = ['numero_processo_formatado','situacao_processo','valor_total_homologado','acoes'];
@@ -1730,6 +1731,7 @@ function gerarCabecalhosLicitacao() {
         else if (col==='procedimento_contratacao_especializacao' && colunasVisiveis.procedimento_contratacao_especializacao) cabs.push(`<th class="sortable-header" onclick="toggleSortCL('procedimento_contratacao_especializacao')">Especialização <i class="material-icons">unfold_more</i></th>`);
         else if (col==='data_licitacao' && colunasVisiveis.data_licitacao) cabs.push(`<th class="sortable-header" onclick="toggleSortCL('data_licitacao')">Data Sessão <i class="material-icons">unfold_more</i></th>`);
         else if (col==='objeto_processo' && colunasVisiveis.objeto_processo) cabs.push(`<th class="sortable-header" onclick="toggleSortCL('objeto_processo')">Objeto <i class="material-icons">unfold_more</i></th>`);
+        else if (col==='cnpj_cpf_fornecedor_formatado' && colunasVisiveis.cnpj_cpf_fornecedor_formatado) cabs.push(`<th class="sortable-header" onclick="toggleSortCL('cnpj_cpf_fornecedor_formatado')">CNPJ/CPF <i class="material-icons">unfold_more</i></th>`);
         else if (col==='nome_empresarial_nome_fornecedor' && colunasVisiveis.nome_empresarial_nome_fornecedor) cabs.push(`<th class="sortable-header" onclick="toggleSortCL('nome_empresarial_nome_fornecedor')">Fornecedor <i class="material-icons">unfold_more</i></th>`);
         else if (col==='situacao_processo') cabs.push(`<th class="sortable-header" onclick="toggleSortCL('situacao_processo')">Sit. Processo <i class="material-icons">unfold_more</i></th>`);
         else if (col==='item_material_servico' && colunasVisiveis.item_material_servico) cabs.push(`<th class="sortable-header" onclick="toggleSortCL('item_material_servico')">Item Material/Serviço <i class="material-icons">unfold_more</i></th>`);
@@ -1752,7 +1754,7 @@ function atualizarTabelaConsultaLicitacao() {
 }
 
 function gerarLinhasTabelaLicitacoes(licitacoes) {
-    if (!licitacoes || licitacoes.length === 0) return '<tr><td colspan="15" class="text-center py-4">Nenhum registro encontrado</td></tr>';
+    if (!licitacoes || licitacoes.length === 0) return '<tr><td colspan="20" class="text-center py-4">Nenhum registro encontrado</td></tr>';
     return licitacoes.map(l => {
         const situacao = l['situacao_processo']||'-', situacaoItem = l['situacao_compra_item_processo']||'-';
         const contratoInfo = getInfoContrato(l), dataSessao = getDataSessao(l), editalInfo = getLinkEdital(l);
@@ -1778,6 +1780,7 @@ function gerarLinhasTabelaLicitacoes(licitacoes) {
             else if (col==='procedimento_contratacao_especializacao' && colunasVisiveis.procedimento_contratacao_especializacao) { const esp = l['procedimento_contratacao_especializacao']||'-'; linha+=`<td title="${esp}">${esp.substring(0,50)}${esp.length>50?'...':''}</td>`; }
             else if (col==='data_licitacao' && colunasVisiveis.data_licitacao) linha+=`<td>${dataSessao}</td>`;
             else if (col==='objeto_processo' && colunasVisiveis.objeto_processo) linha+=`<td title="${l['objeto_processo']||''}">${(l['objeto_processo']||'').substring(0,40)}${(l['objeto_processo']||'').length>40?'...':''}</td>`;
+            else if (col==='cnpj_cpf_fornecedor_formatado' && colunasVisiveis.cnpj_cpf_fornecedor_formatado) linha+=`<td style="white-space:nowrap">${l['cnpj_cpf_fornecedor_formatado'] || '<span class="nao-aplica">Não informado</span>'}</td>`;
             else if (col==='nome_empresarial_nome_fornecedor' && colunasVisiveis.nome_empresarial_nome_fornecedor) linha+=`<td>${fornecedorDisplay}</td>`;
             else if (col==='situacao_processo') linha+=`<td><span class="badge-situacao ${getBadgeClassPorSituacao(situacao)}">${situacao}</span></td>`;
             else if (col==='item_material_servico' && colunasVisiveis.item_material_servico) { const ims = l['item_material_servico']||'-'; linha+=`<td title="${ims}">${ims.substring(0,40)}${ims.length>40?'...':''}</td>`; }
@@ -2294,6 +2297,7 @@ function renderizarSeletorColunas() {
             <div class="column-selector-item"><input type="checkbox" id="colEspecializacao" ${colunasVisiveis.procedimento_contratacao_especializacao?'checked':''} onchange="atualizarColunasVisiveis('procedimento_contratacao_especializacao',this.checked)"><label for="colEspecializacao">Especialização</label></div>
             <div class="column-selector-item"><input type="checkbox" id="colDataSessao" ${colunasVisiveis.data_licitacao?'checked':''} onchange="atualizarColunasVisiveis('data_licitacao',this.checked)"><label for="colDataSessao">Data Sessão</label></div>
             <div class="column-selector-item"><input type="checkbox" id="colObjeto" ${colunasVisiveis.objeto_processo?'checked':''} onchange="atualizarColunasVisiveis('objeto_processo',this.checked)"><label for="colObjeto">Objeto</label></div>
+            <div class="column-selector-item"><input type="checkbox" id="colCnpj" ${colunasVisiveis.cnpj_cpf_fornecedor_formatado?'checked':''} onchange="atualizarColunasVisiveis('cnpj_cpf_fornecedor_formatado',this.checked)"><label for="colCnpj">CNPJ/CPF</label></div>
             <div class="column-selector-item"><input type="checkbox" id="colFornecedor" ${colunasVisiveis.nome_empresarial_nome_fornecedor?'checked':''} onchange="atualizarColunasVisiveis('nome_empresarial_nome_fornecedor',this.checked)"><label for="colFornecedor">Fornecedor</label></div>
             <div class="column-selector-item"><span class="fixed-column-badge">Fixa</span><label>Situação Processo</label></div>
             <div class="column-selector-item"><input type="checkbox" id="colItemMaterial" ${colunasVisiveis.item_material_servico?'checked':''} onchange="atualizarColunasVisiveis('item_material_servico',this.checked)"><label for="colItemMaterial">Item Material/Serviço</label></div>
@@ -2382,15 +2386,17 @@ window.exportarTabelaVisaoGeralPDF = function() {
 };
 
 window.exportarTabelaLicitacao = function() {
-    const dados = (window.licitacoesFiltradas||[]).map(item => { const linha=[]; for (const col of ordemColunas) { if(col==='numero_processo_formatado') linha.push(item['numero_processo_formatado']); else if(col==='numero_contrato'&&colunasVisiveis.numero_contrato) linha.push(getInfoContrato(item).numero||getInfoContrato(item).texto); else if(col==='nome_orgao_entidade_compra'&&colunasVisiveis.nome_orgao_entidade_compra) linha.push(item['nome_orgao_entidade_compra']||''); else if(col==='procedimento_contratacao_detalhamento_1'&&colunasVisiveis.procedimento_contratacao_detalhamento_1) linha.push(item['procedimento_contratacao_detalhamento_1']||''); else if(col==='data_licitacao'&&colunasVisiveis.data_licitacao) linha.push(getDataSessao(item).replace(/<[^>]*>/g,'')); else if(col==='objeto_processo'&&colunasVisiveis.objeto_processo) linha.push(item['objeto_processo']||''); else if(col==='nome_empresarial_nome_fornecedor'&&colunasVisiveis.nome_empresarial_nome_fornecedor) linha.push(item['nome_empresarial_nome_fornecedor']||''); else if(col==='situacao_processo') linha.push(item['situacao_processo']||''); else if(col==='situacao_compra_item_processo'&&colunasVisiveis.situacao_compra_item_processo) linha.push(item['situacao_compra_item_processo']||''); else if(col==='valor_total_homologado') linha.push(item['valor_total_homologado']||''); } return linha; });
-    const csv = [['Processo','Contrato','Órgão','Modalidade','Data Sessão','Objeto','Fornecedor','Sit. Processo','Sit. Item','Valor Total'].join(';'), ...dados.map(l=>l.map(c=>`"${c||''}"`).join(';'))].join('\n');
+    const dados = (window.licitacoesFiltradas||[]).map(item => { const linha=[]; for (const col of ordemColunas) { if(col==='numero_processo_formatado') linha.push(item['numero_processo_formatado']); else if(col==='numero_contrato'&&colunasVisiveis.numero_contrato) linha.push(getInfoContrato(item).numero||getInfoContrato(item).texto); else if(col==='nome_orgao_entidade_compra'&&colunasVisiveis.nome_orgao_entidade_compra) linha.push(item['nome_orgao_entidade_compra']||''); else if(col==='procedimento_contratacao_detalhamento_1'&&colunasVisiveis.procedimento_contratacao_detalhamento_1) linha.push(item['procedimento_contratacao_detalhamento_1']||''); else if(col==='data_licitacao'&&colunasVisiveis.data_licitacao) linha.push(getDataSessao(item).replace(/<[^>]*>/g,'')); else if(col==='objeto_processo'&&colunasVisiveis.objeto_processo) linha.push(item['objeto_processo']||''); else if(col==='cnpj_cpf_fornecedor_formatado'&&colunasVisiveis.cnpj_cpf_fornecedor_formatado) linha.push(item['cnpj_cpf_fornecedor_formatado']||''); else if(col==='nome_empresarial_nome_fornecedor'&&colunasVisiveis.nome_empresarial_nome_fornecedor) linha.push(item['nome_empresarial_nome_fornecedor']||''); else if(col==='situacao_processo') linha.push(item['situacao_processo']||''); else if(col==='situacao_compra_item_processo'&&colunasVisiveis.situacao_compra_item_processo) linha.push(item['situacao_compra_item_processo']||''); else if(col==='valor_total_homologado') linha.push(item['valor_total_homologado']||''); } return linha; });
+    const rotulos = { numero_processo_formatado:'Processo', numero_contrato:'Contrato', nome_orgao_entidade_compra:'Órgão', procedimento_contratacao_detalhamento_1:'Modalidade', data_licitacao:'Data Sessão', objeto_processo:'Objeto', cnpj_cpf_fornecedor_formatado:'CNPJ/CPF', nome_empresarial_nome_fornecedor:'Fornecedor', situacao_processo:'Sit. Processo', situacao_compra_item_processo:'Sit. Item', valor_total_homologado:'Valor Total' };
+    const cabecalhoCSV = ordemColunas.filter(c => rotulos[c] && (colunasFixas.includes(c) || colunasVisiveis[c])).map(c => rotulos[c]);
+    const csv = [cabecalhoCSV.join(';'), ...dados.map(l=>l.map(c=>`"${c||''}"`).join(';'))].join('\n');
     const blob = new Blob(['\uFEFF'+csv], {type:'text/csv'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='consulta_licitacoes.csv'; a.click();
 };
 
 window.exportarTabelaLicitacaoPDF = function() {
     const { jsPDF } = window.jspdf; const doc = new jsPDF({orientation:'landscape'}); const cab = getCabecalhoPDF('Consulta de Licitações');
-    const dados = (window.licitacoesFiltradas||[]).slice(0,100).map(item=>[item['numero_processo_formatado']||'-',item['nome_orgao_entidade_compra']||'-',item['procedimento_contratacao_detalhamento_1']||'-',getDataSessao(item).replace(/<[^>]*>/g,''),item['objeto_processo']||'-',item['nome_empresarial_nome_fornecedor']||'-',item['situacao_processo']||'-',formatarMoeda(item['valor_total_homologado'])]);
-    doc.autoTable({ head:[['Processo','Órgão','Modalidade','Data Sessão','Objeto','Fornecedor','Situação','Valor Total']], body:dados, headStyles:{fillColor:[32,68,93]}, styles:{fontSize:7}, didDrawPage:()=>{ doc.setFontSize(9); doc.text(cab.titulo,14,10); doc.text(`Emitido em: ${cab.dataHora}`,14,doc.internal.pageSize.height-5); } });
+    const dados = (window.licitacoesFiltradas||[]).slice(0,100).map(item=>[item['numero_processo_formatado']||'-',item['nome_orgao_entidade_compra']||'-',item['procedimento_contratacao_detalhamento_1']||'-',getDataSessao(item).replace(/<[^>]*>/g,''),item['objeto_processo']||'-',item['cnpj_cpf_fornecedor_formatado']||'-',item['nome_empresarial_nome_fornecedor']||'-',item['situacao_processo']||'-',formatarMoeda(item['valor_total_homologado'])]);
+    doc.autoTable({ head:[['Processo','Órgão','Modalidade','Data Sessão','Objeto','CNPJ/CPF','Fornecedor','Situação','Valor Total']], body:dados, headStyles:{fillColor:[32,68,93]}, styles:{fontSize:7}, didDrawPage:()=>{ doc.setFontSize(9); doc.text(cab.titulo,14,10); doc.text(`Emitido em: ${cab.dataHora}`,14,doc.internal.pageSize.height-5); } });
     doc.save('consulta_licitacoes.pdf');
 };
 
@@ -2611,7 +2617,7 @@ function renderizarDownloads() {
 // e a paginação/total passam a refletir o resultado da busca.
 const camposBuscaRapida = {
     visaoGeral: ['codigo','orgao','modalidade','tipo'],
-    licitacoes: ['numero_processo_formatado','nome_orgao_entidade_compra','objeto_processo','nome_empresarial_nome_fornecedor','situacao_processo','item_material_servico','procedimento_contratacao_detalhamento_1'],
+    licitacoes: ['numero_processo_formatado','nome_orgao_entidade_compra','objeto_processo','nome_empresarial_nome_fornecedor','cnpj_cpf_fornecedor_formatado','situacao_processo','item_material_servico','procedimento_contratacao_detalhamento_1'],
     itens:      ['numero_processo_formatado','nome_elemento_item_despesa','codigo_elemento_item_despesa','item_material_servico','codigo_item_material_servico_numerico','situacao_compra_item_processo']
 };
 const baseDaTabela = {
