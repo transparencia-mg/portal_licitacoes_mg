@@ -884,6 +884,17 @@ function voltarAoTopo() {
     } catch(e) {}
 }
 
+// Normaliza texto para busca: sem acentos, minúsculo, aceita números/null.
+// "APRESENTAÇÃO", "Apresentacao" e "apresentação" passam a ser equivalentes.
+function normalizarTexto(v) {
+    if (v === undefined || v === null) return '';
+    return String(v).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+}
+// true se o termo (já normalizado) estiver contido no valor
+function contemTexto(valor, termoNorm) {
+    return !termoNorm || normalizarTexto(valor).includes(termoNorm);
+}
+
 function formatarMoeda(valor) {
     if (valor === undefined || valor === null || valor === '') return 'R$ 0,00';
     let s = valor.toString().replace(',', '.');
@@ -1060,13 +1071,20 @@ function parseCSV(texto, tipo) {
             valores.push(campoAtual);
             const obj = {};
             cabecalhos.forEach((cab, idx) => {
-                let valor = valores[idx] !== undefined ? valores[idx] : '';
+                let valor = valores[idx] !== undefined ? valores[idx].replace(/\r$/, '') : '';
                 // Preservar campos de situação e texto descritivo (não converter para null)
                 const camposPreservados = ['situacao','objeto','nome','descricao','criterio','procedimento','indicador'];
                 const preservar = camposPreservados.some(p => cab.toLowerCase().includes(p));
                 if (!preservar && (valor === 'NULL' || valor === '')) valor = null;
                 if (valor === 'INEXISTENTE') valor = 'INEXISTENTE'; // manter literal para lógica de fornecedor
-                if (typeof valor === 'string' && valor && valor.includes(',') && !isNaN(parseFloat(valor.replace(',','.')))) { const n = parseFloat(valor.replace(',','.')); if (!isNaN(n)) valor = n; }
+                // Converte para número SOMENTE colunas numéricas (valor_*, quantidade_*).
+                // Antes, qualquer texto que começasse com dígito e tivesse vírgula
+                // (ex.: objeto "1500,01 ...") virava número e quebrava os filtros de texto.
+                const colunaNumerica = /^(valor|quantidade)/i.test(cab);
+                if (colunaNumerica && typeof valor === 'string' && /^-?[\d.]*,\d+$/.test(valor.trim())) {
+                    const n = parseFloat(valor.trim().replace(/\./g, '').replace(',', '.'));
+                    if (!isNaN(n)) valor = n;
+                }
                 obj[cab] = valor;
             });
             dados.push(obj);
@@ -1088,9 +1106,14 @@ function enriquecerLote(licitacoes, itens) {
         if (!idx[k] && item['item_material_servico']) idx[k] = item['item_material_servico'];
     });
     licitacoes.forEach(l => {
-        if (l && l['numero_processo_formatado'] && !l['item_material_servico'])
+        if (!l) return;
+        if (l['numero_processo_formatado'] && !l['item_material_servico'])
             l['item_material_servico'] = idx[l['numero_processo_formatado']] || '';
+        // Textos pré-normalizados (evita normalizar milhares de linhas a cada filtro)
+        l._busca_objeto = normalizarTexto(l['objeto_processo']);
+        l._busca_item   = normalizarTexto(l['item_material_servico']);
     });
+    itens.forEach(item => { if (item) item._busca_item = normalizarTexto(item['item_material_servico']); });
 }
 
 // ── Manifesto de arquivos ────────────────────────────────────
@@ -1184,7 +1207,6 @@ function atualizarSelectsAno() {
         const atual = sel.value;
         sel.innerHTML = '<option value="">Todos</option>' +
             anos.map(a => `<option value="${a}"${String(a) === String(atual) ? ' selected' : ''}>${a}</option>`).join('');
-        if (!atual && anos.includes(2026)) sel.value = '2026';
     });
 }
 
@@ -1400,7 +1422,7 @@ function renderizarVisaoGeral() {
         </div>
         <div class="toolbar-right" style="display:flex;align-items:center;gap:8px;">
             <input type="text" id="buscaRegistrosVG" maxlength="30" placeholder="Buscar registros..." class="form-control" style="height:32px;font-size:12px;width:220px;padding:4px 10px;" oninput="buscarRegistrosVG(this.value)">
-            <span class="table-badge">${dadosAgrupados.length} grupos</span>
+            <span class="table-badge" id="totalGruposBadgeVG">${dadosAgrupados.length} grupos</span>
         </div>
     </div>
 
@@ -1437,9 +1459,12 @@ function renderizarVisaoGeral() {
 }
 
 function atualizarTabelaVisaoGeral() {
+    const lista = calcularVisao('visaoGeral');
     const inicio = (paginacao.visaoGeral.paginaAtual - 1) * paginacao.visaoGeral.itensPorPagina;
-    const fim = Math.min(inicio + paginacao.visaoGeral.itensPorPagina, window.visaoGeralAgrupados.length);
-    document.getElementById('visaoGeralTableBody').innerHTML = window.visaoGeralAgrupados.slice(inicio, fim).map(item => `
+    const fim = Math.min(inicio + paginacao.visaoGeral.itensPorPagina, lista.length);
+    const badgeVG = document.getElementById('totalGruposBadgeVG');
+    if (badgeVG) badgeVG.textContent = `${lista.length} grupos`;
+    document.getElementById('visaoGeralTableBody').innerHTML = lista.slice(inicio, fim).map(item => `
         <tr>
             <td>${item.codigo||'-'}</td>
             <td><a href="#" class="orgao-link" onclick="irParaConsultaLicitacao('${item.orgao.replace(/'/g,"\\'")}','${item.modalidade.replace(/'/g,"\\'")}','${item.tipo.replace(/'/g,"\\'")}');return false;">${item.orgao}</a></td>
@@ -1511,6 +1536,7 @@ window.aplicarFiltrosVG = function() {
 };
 
 window.limparFiltrosVG = function() {
+    const bR = document.getElementById('buscaRegistrosVG'); if (bR) bR.value = ''; buscaAtiva.visaoGeral = '';
     ['filtroAnoVG','filtroOrgaoVG','filtroModalidadeVG','filtroSituacaoVG','filtroEmergencialVG','filtroTipoVG'].forEach(id => { const el = document.getElementById(id); if (el) el.value = id==='filtroAnoVG'?'2026':''; });
     const dados = dadosConsolidados.licitacoes.filter(l => l['ano_criacao_pedido']==2026 || l.ano_referencia==2026);
     window.visaoGeralAgrupados = ordenarDados(agruparVisaoGeral(dados), sortConfig.visaoGeral.column, sortConfig.visaoGeral.direction);
@@ -1717,10 +1743,11 @@ function gerarCabecalhosLicitacao() {
 }
 
 function atualizarTabelaConsultaLicitacao() {
+    const lista = calcularVisao('licitacoes');
     const inicio = (paginacao.licitacoes.paginaAtual - 1) * paginacao.licitacoes.itensPorPagina;
-    const fim = Math.min(inicio + paginacao.licitacoes.itensPorPagina, window.licitacoesFiltradas.length);
-    document.getElementById('licitacoesTableBody').innerHTML = gerarLinhasTabelaLicitacoes(window.licitacoesFiltradas.slice(inicio, fim));
-    document.getElementById('totalLicitacoesBadge').textContent = `${window.licitacoesFiltradas.length} licitações`;
+    const fim = Math.min(inicio + paginacao.licitacoes.itensPorPagina, lista.length);
+    document.getElementById('licitacoesTableBody').innerHTML = gerarLinhasTabelaLicitacoes(lista.slice(inicio, fim));
+    document.getElementById('totalLicitacoesBadge').textContent = `${lista.length} licitações`;
     renderizarPaginacao('licitacoes');
 }
 
@@ -1782,11 +1809,12 @@ window.aplicarFiltrosCL = function() {
     const situacaoItem = document.getElementById('filtroSituacaoItemCL')?.value;
     const emergencial = document.getElementById('filtroEmergencialCL')?.value;
     const tipo = document.getElementById('filtroTipoCL')?.value;
-    const processo = (document.getElementById('filtroProcessoCL')?.value||'').toLowerCase();
-    const fornecedor = (document.getElementById('filtroFornecedorCL')?.value||'').toLowerCase();
-    const cnpj = (document.getElementById('filtroCnpjCL')?.value||'').toLowerCase();
-    const objeto = (document.getElementById('filtroObjetoCL')?.value||'').toLowerCase();
-    const itemMaterial = (document.getElementById('filtroItemMaterialCL')?.value||'').toLowerCase();
+    const processo = normalizarTexto(document.getElementById('filtroProcessoCL')?.value);
+    const fornecedor = normalizarTexto(document.getElementById('filtroFornecedorCL')?.value);
+    const cnpj = normalizarTexto(document.getElementById('filtroCnpjCL')?.value);
+    const cnpjDigitos = cnpj.replace(/\D/g, '');
+    const objeto = normalizarTexto(document.getElementById('filtroObjetoCL')?.value);
+    const itemMaterial = normalizarTexto(document.getElementById('filtroItemMaterialCL')?.value);
     window.licitacoesFiltradas = dadosConsolidados.licitacoes.filter(l => {
         if (ano && l['ano_criacao_pedido']!=ano && l.ano_referencia!=ano) return false;
         if (mesInicial || mesFinal) {
@@ -1808,11 +1836,17 @@ window.aplicarFiltrosCL = function() {
         if (situacao && l['situacao_processo']!==situacao) return false;
         if (situacaoItem && l['situacao_compra_item_processo']!==situacaoItem) return false;
         if (tipo && l['procedimento_contratacao_grupo']!==tipo) return false;
-        if (processo && !l['numero_processo_formatado']?.toLowerCase().includes(processo)) return false;
-        if (fornecedor && !l['nome_empresarial_nome_fornecedor']?.toLowerCase().includes(fornecedor)) return false;
-        if (cnpj && !l['cnpj_cpf_fornecedor_formatado']?.toLowerCase().includes(cnpj)) return false;
-        if (objeto && !l['objeto_processo']?.toLowerCase().includes(objeto)) return false;
-        if (itemMaterial && !l['item_material_servico']?.toLowerCase().includes(itemMaterial)) return false;
+        if (processo && !contemTexto(l['numero_processo_formatado'], processo)) return false;
+        if (fornecedor && !contemTexto(l['nome_empresarial_nome_fornecedor'], fornecedor)) return false;
+        if (cnpj) {
+            const doc = String(l['cnpj_cpf_fornecedor_formatado'] || '');
+            // aceita com ou sem pontuação (12.345.678/0001-90 ou 12345678000190)
+            const okTexto = normalizarTexto(doc).includes(cnpj);
+            const okDigitos = cnpjDigitos && doc.replace(/\D/g, '').includes(cnpjDigitos);
+            if (!okTexto && !okDigitos) return false;
+        }
+        if (objeto && !(l._busca_objeto ?? normalizarTexto(l['objeto_processo'])).includes(objeto)) return false;
+        if (itemMaterial && !(l._busca_item ?? normalizarTexto(l['item_material_servico'])).includes(itemMaterial)) return false;
         if (emergencial) { const e=verificarEmergencial(l); if (emergencial==='sim'&&!e) return false; if (emergencial==='nao'&&e) return false; }
         return true;
     });
@@ -1823,6 +1857,7 @@ window.aplicarFiltrosCL = function() {
 };
 
 window.limparFiltrosCL = function() {
+    const bR = document.getElementById('buscaRegistrosCL'); if (bR) bR.value = ''; buscaAtiva.licitacoes = '';
     ['filtroAnoCL','filtroMesInicialCL','filtroMesFinalCL','filtroOrgaoCL','filtroModalidadeCL','filtroSituacaoCL','filtroSituacaoItemCL','filtroEmergencialCL','filtroTipoCL','filtroProcessoCL','filtroFornecedorCL','filtroCnpjCL','filtroObjetoCL','filtroItemMaterialCL'].forEach(id => { const el=document.getElementById(id); if(el) el.value=id==='filtroAnoCL'?'2026':''; });
     window.licitacoesFiltradas = dadosConsolidados.licitacoes.filter(l => l['ano_criacao_pedido']==2026 || l.ano_referencia==2026);
     window.licitacoesFiltradas = ordenarDados(window.licitacoesFiltradas, sortConfig.licitacoes.column, sortConfig.licitacoes.direction);
@@ -2109,10 +2144,11 @@ function renderizarConsultaItem() {
 
 function atualizarTabelaItens() {
     if (!window.itensFiltrados) window.itensFiltrados = [];
+    const lista = calcularVisao('itens');
     const inicio = (paginacao.itens.paginaAtual - 1) * paginacao.itens.itensPorPagina;
-    const fim = Math.min(inicio + paginacao.itens.itensPorPagina, window.itensFiltrados.length);
-    document.getElementById('itensTableBody').innerHTML = gerarLinhasTabelaItens(window.itensFiltrados.slice(inicio, fim));
-    document.getElementById('totalItensBadge').textContent = `${window.itensFiltrados.length} itens`;
+    const fim = Math.min(inicio + paginacao.itens.itensPorPagina, lista.length);
+    document.getElementById('itensTableBody').innerHTML = gerarLinhasTabelaItens(lista.slice(inicio, fim));
+    document.getElementById('totalItensBadge').textContent = `${lista.length} itens`;
     renderizarPaginacao('itens');
 }
 
@@ -2151,13 +2187,13 @@ function toggleSortITEM(coluna) {
 
 window.aplicarFiltrosITEM = function() {
     const ano = document.getElementById('filtroAnoITEM')?.value;
-    const orgao = (document.getElementById('filtroOrgaoITEM')?.value||'').toLowerCase().trim();
-    const elemento = (document.getElementById('filtroElementoITEM')?.value||'').toLowerCase().trim();
-    const descElem = (document.getElementById('filtroDescricaoElementoITEM')?.value||'').toLowerCase().trim();
-    const fornecedor = (document.getElementById('filtroFornecedorITEM')?.value||'').toLowerCase().trim();
-    const processo = (document.getElementById('filtroProcessoITEM')?.value||'').toLowerCase().trim();
-    const codItem = (document.getElementById('filtroCodItemITEM')?.value||'').toLowerCase().trim();
-    const descrItem = (document.getElementById('filtroDescrItemITEM')?.value||'').toLowerCase().trim();
+    const orgao = normalizarTexto(document.getElementById('filtroOrgaoITEM')?.value);
+    const elemento = normalizarTexto(document.getElementById('filtroElementoITEM')?.value);
+    const descElem = normalizarTexto(document.getElementById('filtroDescricaoElementoITEM')?.value);
+    const fornecedor = normalizarTexto(document.getElementById('filtroFornecedorITEM')?.value);
+    const processo = normalizarTexto(document.getElementById('filtroProcessoITEM')?.value);
+    const codItem = normalizarTexto(document.getElementById('filtroCodItemITEM')?.value);
+    const descrItem = normalizarTexto(document.getElementById('filtroDescrItemITEM')?.value);
     const situacao = document.getElementById('filtroSituacaoITEM')?.value||'';
     if (!dadosConsolidados.itens || dadosConsolidados.itens.length === 0) { window.itensFiltrados = []; atualizarTabelaItens(); return; }
     const licitacoesMap = {};
@@ -2166,15 +2202,15 @@ window.aplicarFiltrosITEM = function() {
         try {
             if (!item) return false;
             if (ano && String(item['ano_criacao_processo']||item.ano_referencia||'')!==String(ano)) return false;
-            if (processo && !String(item['numero_processo_formatado']||'').toLowerCase().includes(processo)) return false;
-            if (elemento && !String(item['codigo_elemento_item_despesa']||'').toLowerCase().includes(elemento)) return false;
-            if (descElem && !String(item['nome_elemento_item_despesa']||'').toLowerCase().includes(descElem)) return false;
-            if (codItem && !String(item['codigo_item_material_servico_numerico']||'').toLowerCase().includes(codItem)) return false;
-            if (descrItem && !String(item['item_material_servico']||'').toLowerCase().includes(descrItem)) return false;
+            if (processo && !contemTexto(item['numero_processo_formatado'], processo)) return false;
+            if (elemento && !contemTexto(item['codigo_elemento_item_despesa'], elemento)) return false;
+            if (descElem && !contemTexto(item['nome_elemento_item_despesa'], descElem)) return false;
+            if (codItem && !contemTexto(item['codigo_item_material_servico_numerico'], codItem)) return false;
+            if (descrItem && !(item._busca_item ?? normalizarTexto(item['item_material_servico'])).includes(descrItem)) return false;
             if (situacao && String(item['situacao_compra_item_processo']||'') !== situacao) return false;
             const licRel = item['numero_processo_formatado'] ? licitacoesMap[item['numero_processo_formatado']] : null;
-            if (orgao) { if (!licRel) return false; if (!String(licRel['nome_orgao_entidade_compra']||'').toLowerCase().includes(orgao)) return false; }
-            if (fornecedor) { if (!licRel) return false; if (!String(licRel['nome_empresarial_nome_fornecedor']||'').toLowerCase().includes(fornecedor)) return false; }
+            if (orgao) { if (!licRel) return false; if (!contemTexto(licRel['nome_orgao_entidade_compra'], orgao)) return false; }
+            if (fornecedor) { if (!licRel) return false; if (!contemTexto(licRel['nome_empresarial_nome_fornecedor'], fornecedor)) return false; }
             return true;
         } catch(e) { return false; }
     });
@@ -2185,6 +2221,7 @@ window.aplicarFiltrosITEM = function() {
 };
 
 window.limparFiltrosITEM = function() {
+    const bR = document.getElementById('buscaRegistrosITEM'); if (bR) bR.value = ''; buscaAtiva.itens = '';
     ['filtroAnoITEM','filtroOrgaoITEM','filtroElementoITEM','filtroDescricaoElementoITEM','filtroFornecedorITEM','filtroSituacaoITEM','filtroProcessoITEM','filtroCodItemITEM','filtroDescrItemITEM'].forEach(id => { const el=document.getElementById(id); if(el) el.value=id==='filtroAnoITEM'?'2026':''; });
     window.itensFiltrados = dadosConsolidados.itens?dadosConsolidados.itens.filter(i=>i&&(i['ano_criacao_processo']==2026||i.ano_referencia==2026)):[];
     window.itensFiltrados = ordenarDados(window.itensFiltrados, sortConfig.itens.column, sortConfig.itens.direction);
@@ -2198,9 +2235,9 @@ window.limparFiltrosITEM = function() {
 // ============================================================
 function renderizarPaginacao(tipo) {
     let container, filtradas, pagAtual, totalPag, itensPorPag;
-    if (tipo==='visaoGeral') { container=document.getElementById('paginacaoContainerVG'); filtradas=window.visaoGeralAgrupados||[]; pagAtual=paginacao.visaoGeral.paginaAtual; totalPag=paginacao.visaoGeral.totalPaginas; itensPorPag=paginacao.visaoGeral.itensPorPagina; }
-    else if (tipo==='licitacoes') { container=document.getElementById('paginacaoContainerCL'); filtradas=window.licitacoesFiltradas||[]; pagAtual=paginacao.licitacoes.paginaAtual; totalPag=paginacao.licitacoes.totalPaginas; itensPorPag=paginacao.licitacoes.itensPorPagina; }
-    else { container=document.getElementById('paginacaoContainerITEM'); filtradas=window.itensFiltrados||[]; pagAtual=paginacao.itens.paginaAtual; totalPag=paginacao.itens.totalPaginas; itensPorPag=paginacao.itens.itensPorPagina; }
+    if (tipo==='visaoGeral') { container=document.getElementById('paginacaoContainerVG'); filtradas=window._visao.visaoGeral||[]; pagAtual=paginacao.visaoGeral.paginaAtual; totalPag=paginacao.visaoGeral.totalPaginas; itensPorPag=paginacao.visaoGeral.itensPorPagina; }
+    else if (tipo==='licitacoes') { container=document.getElementById('paginacaoContainerCL'); filtradas=window._visao.licitacoes||[]; pagAtual=paginacao.licitacoes.paginaAtual; totalPag=paginacao.licitacoes.totalPaginas; itensPorPag=paginacao.licitacoes.itensPorPagina; }
+    else { container=document.getElementById('paginacaoContainerITEM'); filtradas=window._visao.itens||[]; pagAtual=paginacao.itens.paginaAtual; totalPag=paginacao.itens.totalPaginas; itensPorPag=paginacao.itens.itensPorPagina; }
     if (!container) return;
     if (filtradas.length===0) { container.innerHTML='<div class="pagination-info">Nenhum registro encontrado</div>'; return; }
     const inicio=(pagAtual-1)*itensPorPag+1, fim=Math.min(pagAtual*itensPorPag,filtradas.length);
@@ -2300,9 +2337,9 @@ function gerarURLComFiltros() {
         if (activeTab) params.set('tab', activeTab.id.replace('-tab',''));
         const filtrosVG = { ano: document.getElementById('filtroAnoVG')?.value, orgao: document.getElementById('filtroOrgaoVG')?.value, modalidade: document.getElementById('filtroModalidadeVG')?.value, situacao: document.getElementById('filtroSituacaoVG')?.value, emergencial: document.getElementById('filtroEmergencialVG')?.value, tipo: document.getElementById('filtroTipoVG')?.value };
         Object.entries(filtrosVG).forEach(([k,v]) => { if(v) params.set(`vg_${k}`,v); });
-        const filtrosCL = { ano: document.getElementById('filtroAnoCL')?.value, orgao: document.getElementById('filtroOrgaoCL')?.value, modalidade: document.getElementById('filtroModalidadeCL')?.value, situacao: document.getElementById('filtroSituacaoCL')?.value, situacaoItem: document.getElementById('filtroSituacaoItemCL')?.value, emergencial: document.getElementById('filtroEmergencialCL')?.value, tipo: document.getElementById('filtroTipoCL')?.value, processo: document.getElementById('filtroProcessoCL')?.value, fornecedor: document.getElementById('filtroFornecedorCL')?.value, cnpj: document.getElementById('filtroCnpjCL')?.value, objeto: document.getElementById('filtroObjetoCL')?.value };
+        const filtrosCL = { ano: document.getElementById('filtroAnoCL')?.value, orgao: document.getElementById('filtroOrgaoCL')?.value, modalidade: document.getElementById('filtroModalidadeCL')?.value, situacao: document.getElementById('filtroSituacaoCL')?.value, situacaoItem: document.getElementById('filtroSituacaoItemCL')?.value, emergencial: document.getElementById('filtroEmergencialCL')?.value, tipo: document.getElementById('filtroTipoCL')?.value, processo: document.getElementById('filtroProcessoCL')?.value, fornecedor: document.getElementById('filtroFornecedorCL')?.value, cnpj: document.getElementById('filtroCnpjCL')?.value, objeto: document.getElementById('filtroObjetoCL')?.value, itemMaterial: document.getElementById('filtroItemMaterialCL')?.value, mesInicial: document.getElementById('filtroMesInicialCL')?.value, mesFinal: document.getElementById('filtroMesFinalCL')?.value };
         Object.entries(filtrosCL).forEach(([k,v]) => { if(v) params.set(`cl_${k}`,v); });
-        const filtrosITEM = { ano: document.getElementById('filtroAnoITEM')?.value, orgao: document.getElementById('filtroOrgaoITEM')?.value, elemento: document.getElementById('filtroElementoITEM')?.value, descricaoElemento: document.getElementById('filtroDescricaoElementoITEM')?.value, fornecedor: document.getElementById('filtroFornecedorITEM')?.value, processo: document.getElementById('filtroProcessoITEM')?.value, codItem: document.getElementById('filtroCodItemITEM')?.value, descrItem: document.getElementById('filtroDescrItemITEM')?.value };
+        const filtrosITEM = { ano: document.getElementById('filtroAnoITEM')?.value, orgao: document.getElementById('filtroOrgaoITEM')?.value, elemento: document.getElementById('filtroElementoITEM')?.value, descricaoElemento: document.getElementById('filtroDescricaoElementoITEM')?.value, fornecedor: document.getElementById('filtroFornecedorITEM')?.value, processo: document.getElementById('filtroProcessoITEM')?.value, codItem: document.getElementById('filtroCodItemITEM')?.value, descrItem: document.getElementById('filtroDescrItemITEM')?.value, situacao: document.getElementById('filtroSituacaoITEM')?.value };
         Object.entries(filtrosITEM).forEach(([k,v]) => { if(v) params.set(`item_${k}`,v); });
         url.search = params.toString();
         return url.toString();
@@ -2315,10 +2352,13 @@ function carregarFiltrosDaURL() {
     if (tab) { const el = document.getElementById(`${tab}-tab`); if (el) setTimeout(() => el.click(), 100); }
     const filtrosVG = ['ano','orgao','modalidade','situacao','emergencial','tipo'];
     filtrosVG.forEach(f => { const v=params.get(`vg_${f}`); if(v) { const el=document.getElementById(`filtro${f.charAt(0).toUpperCase()+f.slice(1)}VG`); if(el) el.value=v; } });
-    const filtrosCL = ['ano','orgao','modalidade','situacao','situacaoItem','emergencial','tipo','processo','fornecedor','cnpj','objeto'];
+    const filtrosCL = ['ano','orgao','modalidade','situacao','situacaoItem','emergencial','tipo','processo','fornecedor','cnpj','objeto','itemMaterial','mesInicial','mesFinal'];
     filtrosCL.forEach(f => { const v=params.get(`cl_${f}`); if(v) { const el=document.getElementById(`filtro${f.charAt(0).toUpperCase()+f.slice(1)}CL`); if(el) el.value=v; } });
-    const filtrosITEM = ['ano','orgao','elemento','descricaoElemento','fornecedor','processo'];
+    const filtrosITEM = ['ano','orgao','elemento','descricaoElemento','fornecedor','processo','codItem','descrItem','situacao'];
     filtrosITEM.forEach(f => { const v=params.get(`item_${f}`); if(v) { const el=document.getElementById(`filtro${f.charAt(0).toUpperCase()+f.slice(1)}ITEM`); if(el) el.value=v; } });
+    if ([...params.keys()].some(k => k.startsWith('vg_')))   aplicarFiltrosVG();
+    if ([...params.keys()].some(k => k.startsWith('cl_')))   aplicarFiltrosCL();
+    if ([...params.keys()].some(k => k.startsWith('item_'))) aplicarFiltrosITEM();
 }
 
 // ============================================================
@@ -2567,83 +2607,41 @@ function renderizarDownloads() {
 // ============================================================
 // BUSCA DE REGISTROS NAS TABELAS
 // ============================================================
-window.buscarRegistrosVG = function(termo) {
-    buscaAtiva.visaoGeral = (termo||'').toLowerCase().trim();
-    const base = window.visaoGeralAgrupados || [];
-    if (!buscaAtiva.visaoGeral) {
-        paginacao.visaoGeral.paginaAtual = 1;
-        paginacao.visaoGeral.totalPaginas = Math.ceil(base.length / paginacao.visaoGeral.itensPorPagina);
-        atualizarTabelaVisaoGeral();
-        return;
-    }
-    const t = buscaAtiva.visaoGeral;
-    const filtrado = base.filter(item =>
-        String(item.codigo||'').toLowerCase().includes(t) ||
-        String(item.orgao||'').toLowerCase().includes(t) ||
-        String(item.modalidade||'').toLowerCase().includes(t) ||
-        String(item.tipo||'').toLowerCase().includes(t)
-    );
-    const inicio = 0, fim = Math.min(paginacao.visaoGeral.itensPorPagina, filtrado.length);
-    document.getElementById('visaoGeralTableBody').innerHTML = filtrado.slice(inicio, fim).map(item => `
-        <tr>
-            <td>${item.codigo||'-'}</td>
-            <td><a href="#" class="orgao-link" onclick="irParaConsultaLicitacao('${item.orgao.replace(/'/g,"\\'")}','${item.modalidade.replace(/'/g,"\\'")}','${item.tipo.replace(/'/g,"\\'")}');return false;">${item.orgao}</a></td>
-            <td>${item.modalidade}</td>
-            <td>${item.tipo}</td>
-            <td class="text-center">${item.total_processos}</td>
-            <td class="text-right">${formatarMoeda(item.valor_estimado_total)}</td>
-            <td class="text-right">${formatarMoeda(item.valor_total)}</td>
-        </tr>`).join('');
-    const badge = document.querySelector('.table-badge');
-    if (badge) badge.textContent = filtrado.length + ' grupos';
+// A busca rápida filtra por cima do resultado dos filtros, sem destruí-lo,
+// e a paginação/total passam a refletir o resultado da busca.
+const camposBuscaRapida = {
+    visaoGeral: ['codigo','orgao','modalidade','tipo'],
+    licitacoes: ['numero_processo_formatado','nome_orgao_entidade_compra','objeto_processo','nome_empresarial_nome_fornecedor','situacao_processo','item_material_servico','procedimento_contratacao_detalhamento_1'],
+    itens:      ['numero_processo_formatado','nome_elemento_item_despesa','codigo_elemento_item_despesa','item_material_servico','codigo_item_material_servico_numerico','situacao_compra_item_processo']
 };
-
-window.buscarRegistrosCL = function(termo) {
-    buscaAtiva.licitacoes = (termo||'').toLowerCase().trim();
-    const base = window.licitacoesFiltradas || [];
-    if (!buscaAtiva.licitacoes) {
-        paginacao.licitacoes.paginaAtual = 1;
-        paginacao.licitacoes.totalPaginas = Math.ceil(base.length / paginacao.licitacoes.itensPorPagina);
-        atualizarTabelaConsultaLicitacao();
-        return;
-    }
-    const t = buscaAtiva.licitacoes;
-    const filtrado = base.filter(l =>
-        String(l['numero_processo_formatado']||'').toLowerCase().includes(t) ||
-        String(l['nome_orgao_entidade_compra']||'').toLowerCase().includes(t) ||
-        String(l['objeto_processo']||'').toLowerCase().includes(t) ||
-        String(l['nome_empresarial_nome_fornecedor']||'').toLowerCase().includes(t) ||
-        String(l['situacao_processo']||'').toLowerCase().includes(t) ||
-        String(l['item_material_servico']||'').toLowerCase().includes(t) ||
-        String(l['procedimento_contratacao_detalhamento_1']||'').toLowerCase().includes(t)
-    );
-    document.getElementById('licitacoesTableBody').innerHTML = gerarLinhasTabelaLicitacoes(filtrado.slice(0, paginacao.licitacoes.itensPorPagina));
-    const badge = document.getElementById('totalLicitacoesBadge');
-    if (badge) badge.textContent = filtrado.length + ' licitações';
+const baseDaTabela = {
+    visaoGeral: () => window.visaoGeralAgrupados || [],
+    licitacoes: () => window.licitacoesFiltradas || [],
+    itens:      () => window.itensFiltrados || []
 };
-
-window.buscarRegistrosITEM = function(termo) {
-    buscaAtiva.itens = (termo||'').toLowerCase().trim();
-    const base = window.itensFiltrados || [];
-    if (!buscaAtiva.itens) {
-        paginacao.itens.paginaAtual = 1;
-        paginacao.itens.totalPaginas = Math.ceil(base.length / paginacao.itens.itensPorPagina);
-        atualizarTabelaItens();
-        return;
-    }
-    const t = buscaAtiva.itens;
-    const filtrado = base.filter(item =>
-        String(item['numero_processo_formatado']||'').toLowerCase().includes(t) ||
-        String(item['nome_elemento_item_despesa']||'').toLowerCase().includes(t) ||
-        String(item['codigo_elemento_item_despesa']||'').toLowerCase().includes(t) ||
-        String(item['item_material_servico']||'').toLowerCase().includes(t) ||
-        String(item['codigo_item_material_servico_numerico']||'').toLowerCase().includes(t) ||
-        String(item['situacao_compra_item_processo']||'').toLowerCase().includes(t)
-    );
-    document.getElementById('itensTableBody').innerHTML = gerarLinhasTabelaItens(filtrado.slice(0, paginacao.itens.itensPorPagina));
-    const badge = document.getElementById('totalItensBadge');
-    if (badge) badge.textContent = filtrado.length + ' itens';
-};
+window._visao = { visaoGeral: [], licitacoes: [], itens: [] };
+function calcularVisao(tipo) {
+    const base = baseDaTabela[tipo]();
+    const t = buscaAtiva[tipo];
+    const lista = !t ? base : base.filter(r => camposBuscaRapida[tipo].some(c => contemTexto(r[c], t)));
+    window._visao[tipo] = lista;
+    const pg = paginacao[tipo];
+    pg.totalPaginas = Math.max(1, Math.ceil(lista.length / pg.itensPorPagina));
+    if (pg.paginaAtual > pg.totalPaginas) pg.paginaAtual = pg.totalPaginas;
+    return lista;
+}
+function aplicarBuscaRapida(tipo, termo) {
+    buscaAtiva[tipo] = normalizarTexto(termo);
+    paginacao[tipo].paginaAtual = 1;
+    if (tipo === 'visaoGeral') atualizarTabelaVisaoGeral();
+    else if (tipo === 'licitacoes') atualizarTabelaConsultaLicitacao();
+    else atualizarTabelaItens();
+}
+let _timerBusca = null;
+function buscaComAtraso(tipo, termo) { clearTimeout(_timerBusca); _timerBusca = setTimeout(() => aplicarBuscaRapida(tipo, termo), 250); }
+window.buscarRegistrosVG   = termo => buscaComAtraso('visaoGeral', termo);
+window.buscarRegistrosCL   = termo => buscaComAtraso('licitacoes', termo);
+window.buscarRegistrosITEM = termo => buscaComAtraso('itens', termo);
 
 // ============================================================
 // EXPORTAR DO MODAL
@@ -2689,6 +2687,17 @@ window.exportarModalCSV = function() {
 document.addEventListener('click', e => {
     if (!e.target.closest('.share-dropdown')) document.querySelectorAll('.share-options').forEach(o => o.classList.remove('show'));
     if (!e.target.closest('.column-selector')) document.querySelectorAll('.column-selector-dropdown').forEach(d => d.classList.remove('show'));
+});
+
+// Pressionar ENTER em qualquer campo de filtro aplica a pesquisa da aba
+document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const campo = e.target;
+    if (!campo.closest || !campo.closest('.filter-container') || !campo.id) return;
+    e.preventDefault();
+    if (campo.id.endsWith('VG')) aplicarFiltrosVG();
+    else if (campo.id.endsWith('CL')) aplicarFiltrosCL();
+    else if (campo.id.endsWith('ITEM')) aplicarFiltrosITEM();
 });
 
 document.addEventListener('DOMContentLoaded', () => {
